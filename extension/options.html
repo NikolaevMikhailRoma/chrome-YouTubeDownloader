@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>YouTube Downloader</title>
+  <style>
+    body { font: 13px system-ui, sans-serif; margin: 16px; min-width: 380px; }
+    code { background: #f1f3f4; padding: 2px 6px; border-radius: 4px; }
+    .hint { color: #5f6368; }
+    #error { color: #d93025; }
+  </style>
+</head>
+<body>
+  <p>Download folder</p>
+  <p><code id="folder">…</code> <button id="choose">Choose…</button></p>
+  <p>
+    Video <select id="video"><option value="max">Max</option><option value="min">Min</option></select>
+    &nbsp; Audio <select id="audio"><option value="max">Max</option><option value="min">Min</option></select>
+  </p>
+  <p class="hint">Min video keeps the file small, for listening.</p>
+  <p>Shortcut: <b id="shortcut"></b> · <a href="#" id="shortcuts">Change</a></p>
+  <p id="error"></p>
+  <script src="options.js"></script>
+</body>
+</html>

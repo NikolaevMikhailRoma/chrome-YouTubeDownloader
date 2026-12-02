@@ -1,0 +1,9 @@
+{
+  "default_folder": "~/Downloads",
+  "video_quality": "max",
+  "audio_quality": "max",
+  "ffmpeg": "/opt/homebrew/bin/ffmpeg",
+  "node": "/opt/homebrew/bin/node",
+  "cookies_from_browser": "chrome",
+  "yt_dlp_update_every_hours": 24
+}

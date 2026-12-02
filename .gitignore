@@ -1,18 +1,12 @@
-# Python virtual environment
+# Python
 .venv/
+__pycache__/
+.pytest_cache/
 
-# IDE configuration
+# IDE and tools
 .idea/
 .vscode/
+.claude/
 
-# macOS system files
+# macOS
 .DS_Store
-
-# Python cache
-__pycache__/
-*.pyc
-
-# Downloaded videos directory
-# Ignore all content inside 'vidoses', but track the directory itself.
-vidoses/*
-!vidoses/.gitkeep

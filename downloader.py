@@ -1,169 +1,115 @@
-"""YouTube downloader backed by yt-dlp.
+"""Shared by the extension's host and the terminal: which URLs, which formats, the yt-dlp update and the download.
 
-Reads URLs from a text file and saves videos into a target directory.
-Public videos work out of the box; for age-restricted or login-required
-videos pass `cookies_from_browser='chrome'` (or another browser). The
-browser must be logged into YouTube with an age-verified account.
-
-Requires a JavaScript runtime on PATH (deno / node / bun / qjs) — yt-dlp
-uses it to solve YouTube signature and "n" challenges. On macOS:
-`brew install deno`.
+    download("https://youtu.be/jNQXAC9IVRw", "~/Downloads", "max", "max", load_config(), print)
 """
-import os
-import shutil
 
-import yt_dlp
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
-
-# (binary on PATH, yt-dlp runtime key). Order matches yt-dlp's preference.
-_JS_RUNTIMES = (("deno", "deno"), ("node", "node"), ("bun", "bun"), ("qjs", "quickjs"))
-
-
-class _Logger:
-    def __init__(self):
-        self._merge_announced = False
-
-    def debug(self, msg):
-        if "has already been downloaded" in msg:
-            print("  File already downloaded.")
-        elif msg.startswith("[Merger]"):
-            self._announce_merge()
-
-    def info(self, msg):
-        if msg.startswith("[Merger]"):
-            self._announce_merge()
-
-    def warning(self, msg):
-        pass
-
-    def error(self, msg):
-        print(msg)
-
-    def _announce_merge(self):
-        if not self._merge_announced:
-            print("  Converting to mp4...")
-            self._merge_announced = True
+REPO = Path(__file__).resolve().parent
+CONFIG = REPO / "config.json"
+APP_DIR = Path.home() / "Library/Application Support/YouTubeDownloader"
+UPDATE_STAMP = APP_DIR / "yt-dlp-updated"
+QUALITIES = ("max", "min")
+YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}
+VIDEO_PATH = re.compile(r"^/(shorts|live)/[\w-]+/?$")
 
 
-def _js_runtime():
-    for binary, name in _JS_RUNTIMES:
-        if shutil.which(binary):
-            return {name: {}}
+def load_config():
+    return json.loads(CONFIG.read_text(encoding="utf-8"))
+
+
+def classify(url):
+    """'video', 'playlist' or None: classify("https://youtu.be/jNQXAC9IVRw") == "video"."""
+    u = urlparse(url)
+    if u.scheme not in ("http", "https"):
+        return None
+    query = parse_qs(u.query)
+    if u.hostname == "youtu.be":
+        return "video" if u.path.strip("/") else None
+    if u.hostname in YOUTUBE_HOSTS:
+        if (u.path == "/watch" and query.get("v")) or VIDEO_PATH.match(u.path):
+            return "video"
+        if u.path == "/playlist" and query.get("list"):
+            return "playlist"
     return None
 
 
-def _progress_hook(file_num, total_files, is_playlist):
-    state = {"index": 0, "announced": False}
-
-    def hook(d):
-        if d["status"] == "downloading":
-            idx = d.get("info_dict", {}).get("playlist_index", 1)
-            if idx != state["index"]:
-                state["index"] = idx
-                state["announced"] = False
-            if not state["announced"]:
-                name = os.path.basename(d["info_dict"].get("_filename", ""))
-                head = f"File {file_num}/{total_files}"
-                tail = f" - Video {idx}: {name}" if is_playlist else f": {name}"
-                print(head + tail)
-                state["announced"] = True
-            pct = d.get("_percent_str", "---.-%").strip()
-            speed = d.get("_speed_str", "----.-B/s").strip()
-            eta = d.get("_eta_str", "N/A").strip()
-            print(f"  Downloading: {pct} at {speed} ETA: {eta}   ", end="\r")
-        elif d["status"] == "finished":
-            elapsed = d.get("elapsed")
-            if elapsed:
-                m, s = divmod(int(elapsed), 60)
-                print(f"\n  Download finished in {m}m {s}s.")
-
-    return hook
+def format_spec(video, audio):
+    """yt-dlp format for the qualities: format_spec("min", "max") == "wv*+ba/w"."""
+    for name, value in (("video", video), ("audio", audio)):
+        if value not in QUALITIES:
+            raise ValueError(f"{name} quality must be max or min, not {value!r}")
+    best = {"max": "b", "min": "w"}
+    return f"{best[video]}v*+{best[audio]}a/{best[video]}"
 
 
-def _is_playlist(url):
-    return "playlist" in url or "list=" in url
+def update_due(hours):
+    return not UPDATE_STAMP.exists() or time.time() - UPDATE_STAMP.stat().st_mtime > hours * 3600
 
 
-def _playlist_title(url, browser=None):
-    opts = {"quiet": True, "no_warnings": True, "extract_flat": True}
-    if browser:
-        opts["cookiesfrombrowser"] = (browser,)
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        try:
-            info = ydl.extract_info(url, download=False)
-            return info.get("title", "Unknown_Playlist").replace("/", "_").replace("\\", "_")
-        except Exception:
-            return "Unknown_Playlist"
+def update_ytdlp():
+    cmd = [sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "-U",
+           "-r", str(REPO / "requirements.txt")]
+    code = subprocess.run(cmd).returncode
+    if code != 0:
+        raise RuntimeError(f"yt-dlp update failed, pip exit code {code}")
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    UPDATE_STAMP.touch()
 
 
-def _read_urls(path):
-    try:
-        with open(path) as f:
-            return [line.strip() for line in f if line.strip()]
-    except FileNotFoundError:
-        print(f"Error: File '{path}' not found. Please create it and add video URLs.")
-        return []
+def download(url, folder, video, audio, config, on_event):
+    """Save one video or a whole playlist into `folder`; on_event gets stage and progress dicts."""
+    kind = classify(url) if isinstance(url, str) else None
+    if kind is None:
+        raise ValueError("Not a YouTube video or playlist page")
+    folder = Path(folder).expanduser()
+    if not folder.is_dir():
+        raise ValueError(f"Folder not found: {folder}")
+    fmt = format_spec(video, audio)
+    for tool in ("ffmpeg", "node"):
+        if not Path(config[tool]).is_file():
+            raise ValueError(f"{tool} not found at {config[tool]}, see config.json")
 
+    if update_due(config["yt_dlp_update_every_hours"]):
+        on_event({"type": "stage", "name": "updating"})
+        update_ytdlp()
+    import yt_dlp  # after the update, so a fresh version is loaded
 
-def _download_video(url, out_dir, low_quality, file_num, total, browser):
-    fmt = "bv*[height<=360]+ba/b[height<=360]" if low_quality else "bv*+ba/b"
-    is_list = _is_playlist(url)
+    last = {"percent": None}
 
-    if is_list:
-        title = _playlist_title(url, browser)
-        out_dir = os.path.join(out_dir, title)
-        os.makedirs(out_dir, exist_ok=True)
-        print(f"📁 Working with playlist: {title}")
+    def on_progress(d):
+        total = d.get("total_bytes") or d.get("total_bytes_estimate")
+        if d["status"] == "downloading" and total:
+            percent = int(d["downloaded_bytes"] * 100 / total)
+            if percent != last["percent"]:
+                last["percent"] = percent
+                on_event({"type": "progress", "percent": percent})
 
-    outtmpl = os.path.join(
-        out_dir,
-        "%(playlist_index)s_%(title)s.%(ext)s" if is_list else "%(title)s.%(ext)s",
-    )
+    def on_postprocess(d):
+        if d["status"] == "started":
+            on_event({"type": "stage", "name": "converting"})
 
+    template = "%(playlist_title)s/%(playlist_index)s_%(title)s.%(ext)s" if kind == "playlist" else "%(title)s.%(ext)s"
     opts = {
         "format": fmt,
-        "outtmpl": outtmpl,
         "merge_output_format": "mp4",
         "postprocessors": [{"key": "FFmpegVideoConvertor", "preferedformat": "mp4"}],
-        "noplaylist": not is_list,
-        "logger": _Logger(),
-        "progress_hooks": [_progress_hook(file_num, total, is_list)],
-        "no_warnings": True,
+        "outtmpl": str(folder / template),
+        "noplaylist": kind == "video",
+        "ffmpeg_location": config["ffmpeg"],
+        "js_runtimes": {"node": {"path": config["node"]}},
+        "cookiesfrombrowser": (config["cookies_from_browser"],),
+        "quiet": True,
         "noprogress": True,
+        "progress_hooks": [on_progress],
+        "postprocessor_hooks": [on_postprocess],
     }
-    js = _js_runtime()
-    if js:
-        opts["js_runtimes"] = js
-    if browser:
-        opts["cookiesfrombrowser"] = (browser,)
-
     with yt_dlp.YoutubeDL(opts) as ydl:
-        ydl.download([url])
-
-
-def run_downloader(
-    low_quality: bool = False,
-    urls_file: str = "youtube_urls.txt",
-    download_dir: str = "vidoses",
-    cookies_from_browser: str | None = None,
-):
-    """Download YouTube videos listed in `urls_file` into `download_dir`.
-
-    :param cookies_from_browser: None for public videos; otherwise the browser
-        name to pull cookies from (chrome, firefox, safari, edge, brave, opera,
-        vivaldi, chromium, whale). The browser must be logged into YouTube.
-    """
-    urls = _read_urls(urls_file)
-    if not urls:
-        return
-
-    os.makedirs(download_dir, exist_ok=True)
-
-    for i, url in enumerate(urls):
-        print(f"Downloading: {url}")
-        try:
-            _download_video(url, download_dir, low_quality, i + 1, len(urls), cookies_from_browser)
-        except Exception as e:
-            print(f"Failed to download {url}. Error: {e}")
-
-    print("\nDownload finished!")
+        info = ydl.extract_info(url, download=True)
+    return {"title": info.get("title"), "folder": str(folder)}
