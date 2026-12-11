@@ -1,8 +1,10 @@
 """Native messaging host of the extension, one request per process; Chrome starts it through install_host.py's launcher.
 
-    {"cmd": "download", "url": ..., "folder", "video", "audio": value or null}  -> stage, progress, then done or error
-    {"cmd": "pick_folder"}                                                    -> folder or cancelled
-    {"cmd": "config"}                                                         -> the defaults from config.json
+    {"cmd": "targets", "url": ...}                        -> what the page offers and what the shortcut saves
+    {"cmd": "download", "url", "kind": ..., "folder", "video", "audio": value or null}
+                                                          -> stage, progress, then done or error
+    {"cmd": "pick_folder"}                                -> folder or cancelled
+    {"cmd": "config"}                                     -> the defaults from config.json
 """
 
 import json
@@ -14,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from downloader import download, load_config
+from downloader import default_kind, download, load_config, targets
 
 LOG_FILE = Path.home() / "Library/Logs/YouTubeDownloader.log"
 
@@ -54,8 +56,11 @@ def handle(msg, send, config):
     if not isinstance(msg, dict):
         raise ValueError(f"bad request {msg!r}")
     cmd = msg.get("cmd")
+    if cmd == "targets":
+        url = msg.get("url") or ""
+        return {"type": "targets", "targets": targets(url), "default": default_kind(url)}
     if cmd == "download":
-        result = download(msg.get("url"), msg.get("folder") or config["default_folder"],
+        result = download(msg.get("url"), msg.get("kind"), msg.get("folder") or config["default_folder"],
                           msg.get("video") or config["video_quality"], msg.get("audio") or config["audio_quality"],
                           config, send)
         return {"type": "done", **result}

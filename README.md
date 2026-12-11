@@ -8,7 +8,7 @@
 [![Release](https://img.shields.io/github/v/release/NikolaevMikhailRoma/chrome-YouTubeDownloader)](https://github.com/NikolaevMikhailRoma/chrome-YouTubeDownloader/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/NikolaevMikhailRoma/chrome-YouTubeDownloader/total)](https://github.com/NikolaevMikhailRoma/chrome-YouTubeDownloader/releases)
 
-Chrome extension that downloads YouTube videos.
+Chrome extension that downloads YouTube videos, playlists and channels, one after another.
 
 ## Install chrome extension
 
@@ -19,9 +19,13 @@ cd chrome-YouTubeDownloader && ./install.sh
 
 Then `chrome://extensions` → Developer mode → Load unpacked → `extension/`.
 
+## Use
+
+Click the icon: **Download** saves the video, the playlist or the channel's videos of the open page; a button is grey when the page has none. A playlist or a channel goes into its own subfolder, skipping videos that can't be downloaded and those already there. **Queue** shows the downloads, one at a time, with progress and speed; Cancel stops the running one. If Chrome closes during a download, the queue waits for Continue downloading. ⌘⇧D adds the video, or the playlist on a playlist page, without the menu.
+
 ## Settings
 
-Right-click the icon → Options. Defaults: shortcut ⌘⇧D (set it once in `chrome://extensions/shortcuts`, Chrome won't assign its own shortcut automatically), folder `~/Downloads`, video and audio quality Max; Min video keeps the file small, for listening. yt-dlp updates itself once a day. All defaults are in [config.json](config.json).
+Click the icon → Settings. Defaults: shortcut ⌘⇧D (set it once in `chrome://extensions/shortcuts`, Chrome won't assign its own shortcut automatically), folder `~/Downloads`, video and audio quality Max; Min video keeps the file small, for listening. yt-dlp updates itself once a day. All defaults are in [config.json](config.json).
 
 ## Terminal
 

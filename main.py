@@ -1,24 +1,33 @@
-"""Download YouTube videos and playlists from the terminal, with the extension's code and config.json.
+"""Download YouTube videos, playlists and channels from the terminal, with the extension's code and config.json.
 
     .venv/bin/python3 main.py URL [URL ...]
     .venv/bin/python3 main.py --file youtube_urls.txt               # one URL per line
     .venv/bin/python3 main.py URL --video min --audio max --folder ~/Movies
+    .venv/bin/python3 main.py "https://www.youtube.com/watch?v=X&list=Y" --kind playlist
 
 Defaults for the folder and the video and audio quality come from config.json; min video keeps the file small for
-listening. A playlist page saves the whole playlist into its own subfolder, a video page only that video.
-yt-dlp updates itself at most once per `yt_dlp_update_every_hours`. A failed URL is reported and the rest go on;
-the exit code is 1 if any failed.
+listening. Without --kind a video page saves that video, a playlist page the whole playlist and a channel page the
+channel's videos; a playlist or a channel goes into its own subfolder, without the videos already there.
+yt-dlp updates itself at most once per `yt_dlp_update_every_hours`. A failed URL, or a playlist video that can't be
+downloaded, is reported and the rest go on; the exit code is 1 if any failed.
 """
 
 import argparse
 import sys
 
-from downloader import QUALITIES, download, load_config
+from downloader import KINDS, QUALITIES, default_kind, download, load_config
 
 
 def show(event):
-    text = f"{event['percent']}%" if event["type"] == "progress" else f"{event['name']}…"
-    print(f"\r  {text:<12}", end="", flush=True)
+    if event["type"] == "stage":
+        text = f"{event['name']}…"
+    else:
+        text = f"{event['percent']}%"
+        if event.get("items"):
+            text = f"{event['item']}/{event['items']} · {text}"
+        if event["speed"]:
+            text += f" · {event['speed'] / 1e6:.1f} MB/s"
+    print(f"\r  {text:<32}", end="", flush=True)
 
 
 def main():
@@ -29,6 +38,7 @@ def main():
     parser.add_argument("--folder", default=config["default_folder"])
     parser.add_argument("--video", choices=QUALITIES, default=config["video_quality"])
     parser.add_argument("--audio", choices=QUALITIES, default=config["audio_quality"])
+    parser.add_argument("--kind", choices=KINDS, help="what to save from each page; by default as the shortcut does")
     args = parser.parse_args()
 
     urls = list(args.urls)
@@ -42,8 +52,13 @@ def main():
     for i, url in enumerate(urls, 1):
         print(f"[{i}/{len(urls)}] {url}")
         try:
-            result = download(url, args.folder, args.video, args.audio, config, show)
+            result = download(url, args.kind or default_kind(url), args.folder, args.video, args.audio, config, show)
             print(f"\r  saved: {result['title']} -> {result['folder']}")
+            if "total" in result:
+                print(f"  {result['saved']} of {result['total']} videos on disk")
+                for error in result["errors"]:
+                    print(f"  failed: {error}")
+                failed += bool(result["errors"])
         except Exception as e:
             failed += 1
             print(f"\r  failed: {e}")
