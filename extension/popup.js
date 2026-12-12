@@ -1,5 +1,5 @@
 // The menu on the toolbar icon: download this page, the queue, the settings.
-import { HOST, LABELS, pageTitle, progressText } from "./shared.js";
+import { HOST, LABELS, finished, groupSummary, isGroup, pageTitle, progressText } from "./shared.js";
 
 const $ = (id) => document.getElementById(id);
 const all = (selector) => document.querySelectorAll(selector);
@@ -37,7 +37,6 @@ async function loadTargets() {
     return;
   }
   for (const b of all(".kind")) b.disabled = !targets[b.dataset.kind];
-  if (!Object.keys(targets).length) $("note").textContent = "Open a YouTube video, playlist or channel.";
 }
 
 for (const b of all(".kind")) {
@@ -51,38 +50,69 @@ for (const b of all(".kind")) {
 
 // Queue
 
-function renderQueue({ paused, items }) {
-  const left = items.filter((i) => i.status === "active" || i.status === "waiting").length;
+const open = new Set(); // groups unfolded in this popup
+let shown = null; // the queue last rendered, to render again on unfolding
+
+function renderQueue(queue) {
+  shown = queue;
+  const { paused, items } = queue;
+  const videos = items.flatMap((i) => (isGroup(i) ? i.videos : [i]));
+  const left = items.filter((i) => !finished(i)).length;
   $("count").textContent = left ? `(${left})` : "";
-  $("continue").hidden = !(paused && items.some((i) => i.status === "waiting"));
+  $("continue").hidden = !(paused && videos.some((v) => v.status === "waiting"));
   $("empty").hidden = items.length > 0;
-  $("clear").hidden = !items.some((i) => ["done", "failed", "cancelled"].includes(i.status));
-  $("items").replaceChildren(...items.map(row));
+  $("clear").hidden = !items.some(finished);
+  $("items").replaceChildren(...items.map((i) => (isGroup(i) ? groupRow(i) : row(i, `Video · ${i.title}`, true))));
 }
 
-function row(item) {
-  const errors = item.result?.errors ?? [];
-  const li = el("li", errors.length ? "warn" : item.status);
-  const active = item.status === "active";
-  const button = el("button", "", active ? "Cancel" : "✕");
-  button.title = active ? "Stop this download" : "Remove from the queue";
-  button.onclick = () => chrome.runtime.sendMessage({ cmd: active ? "cancel" : "remove", id: item.id });
-  li.append(el("div", "name", `${LABELS[item.kind]} · ${item.title}`), button, el("div", "status", statusText(item)));
-  if (errors.length) {
-    const details = el("details", "", "");
-    details.append(el("summary", "", "What failed"), ...errors.map((e) => el("div", "", e)));
-    li.append(details);
-  }
+// a finished video in the queue can be removed, an unfinished one cancelled
+function action(item, removable) {
+  if (!finished(item)) return button(isGroup(item) ? "Cancel all" : "Cancel", "cancel", item.id);
+  return removable ? button("✕", "remove", item.id) : el("span", "", "");
+}
+
+function button(text, cmd, id) {
+  const b = el("button", "", text);
+  b.onclick = () => chrome.runtime.sendMessage({ cmd, id });
+  return b;
+}
+
+function row(video, name, removable) {
+  const li = el("li", "", "");
+  const text = el("div", "", "");
+  text.append(el("span", "line", name), el("span", "line sub", statusText(video)));
+  li.append(text, action(video, removable));
   return li;
 }
 
-function statusText(item) {
-  if (item.status === "active") return progressText(item.progress);
-  if (item.status === "failed") return `failed: ${item.error}`;
-  if (item.status !== "done") return item.status;
-  const { saved, total, errors } = item.result;
-  if (total == null) return "saved";
-  return `saved ${saved} of ${total}` + (errors.length ? ` · ${errors.length} failed` : "");
+function groupRow(group) {
+  const li = el("li", "", "");
+  const details = el("details", "", "");
+  details.open = open.has(group.id);
+  details.ontoggle = () => {
+    if (details.open === open.has(group.id)) return;
+    if (details.open) open.add(group.id);
+    else open.delete(group.id);
+    renderQueue(shown);
+  };
+  const summary = el("summary", "", `${LABELS[group.kind]} · ${group.title}`);
+  summary.append(el("span", "sub", groupSummary(group)));
+  details.append(summary);
+  // the videos are drawn only when unfolded: a channel can have thousands
+  if (details.open) {
+    const list = el("ul", "", "");
+    list.append(...group.videos.map((v) => row(v, `${v.number} · ${v.title}`, false)));
+    details.append(list);
+  }
+  li.append(details, action(group, true));
+  return li;
+}
+
+function statusText(video) {
+  if (video.status === "active") return progressText(video.progress);
+  if (video.status === "failed") return `failed: ${video.error}`;
+  if (video.status === "done") return video.existing ? "already in the folder" : "saved";
+  return video.status;
 }
 
 $("continue").onclick = () => chrome.runtime.sendMessage({ cmd: "continue" });

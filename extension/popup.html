@@ -4,63 +4,62 @@
   <meta charset="utf-8">
   <title>YouTube Downloader</title>
   <style>
-    body { font: 13px system-ui, sans-serif; margin: 0; width: 360px; }
-    main, section { padding: 10px 12px; }
-    h2 { font-size: 11px; text-transform: uppercase; color: #5f6368; margin: 4px 0 8px; }
-    button { font: inherit; cursor: pointer; }
-    .kinds { display: flex; gap: 6px; }
-    .kind { flex: 1; padding: 8px 0; border: 0; border-radius: 6px; background: #1a73e8; color: white; }
-    .kind:disabled { background: #f1f3f4; color: #9aa0a6; cursor: default; }
-    .nav { display: block; width: 100%; text-align: left; padding: 8px 4px; border: 0; background: none; }
-    .nav:hover { background: #f1f3f4; }
-    .back { border: 0; background: none; color: #1a73e8; padding: 0; }
-    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-    ul { list-style: none; margin: 0; padding: 0; max-height: 400px; overflow-y: auto; }
-    li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 0; border-top: 1px solid #eee; }
-    .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .status, details { grid-column: 1; color: #5f6368; font-size: 12px; }
-    li button { grid-row: 1 / span 2; grid-column: 2; align-self: center; border: 1px solid #dadce0; background: white; border-radius: 4px; }
-    li.active .status { color: #1a73e8; }
-    li.done .status { color: #188038; }
-    li.failed .status, li.warn .status { color: #d93025; }
-    code { background: #f1f3f4; padding: 2px 6px; border-radius: 4px; word-break: break-all; }
-    .hint { color: #5f6368; }
-    .error { color: #d93025; }
-    hr { border: 0; border-top: 1px solid #eee; margin: 10px 0 4px; }
+    :root { color-scheme: light dark; --line: #ddd; --disabled: GrayText; --hover: color-mix(in srgb, CanvasText 12%, transparent); }
+    [hidden] { display: none !important; }
+    /* Chrome's own menu colours in dark mode */
+    @media (prefers-color-scheme: dark) { :root { --line: #555062; --disabled: #545256; background: #1d1b20; color: #dddcdd; } }
+    body { font: 13px system-ui; margin: 0; padding: 8px 0; width: 340px; }
+    .item { display: block; width: 100%; padding: 6px 20px; border: 0; background: none; text-align: left; font: inherit; color: inherit; }
+    .item:hover:not(:disabled), li button:hover { background: var(--hover); }
+    .item:disabled { color: var(--disabled); }
+    hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
+    .hint { color: GrayText; margin: 4px 20px; }
+    .hint:empty { display: none; }
+    ul { list-style: none; margin: 0; padding: 0; }
+    #items { max-height: 400px; overflow-y: auto; }
+    li { display: flex; align-items: start; gap: 8px; padding: 6px 20px; }
+    li > :first-child { flex: 1; min-width: 0; }
+    details li { padding: 4px 0 4px 14px; }
+    .line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sub { color: GrayText; }
+    summary .sub { display: block; }
+    li button { border: 0; border-radius: 4px; padding: 2px 6px; background: none; font: inherit; color: inherit; }
+    form { margin: 4px 20px; }
   </style>
 </head>
 <body>
   <main id="menu">
-    <h2>Download</h2>
-    <div class="kinds">
-      <button class="kind" data-kind="video" disabled>Video</button>
-      <button class="kind" data-kind="playlist" disabled>Playlist</button>
-      <button class="kind" data-kind="channel" disabled>Channel</button>
-    </div>
+    <button class="item kind" data-kind="video" disabled>Download video</button>
+    <button class="item kind" data-kind="playlist" disabled>Download playlist</button>
+    <button class="item kind" data-kind="channel" disabled>Download channel</button>
     <p id="note" class="hint"></p>
     <hr>
-    <button class="nav" data-view="queue">Queue <span id="count"></span></button>
-    <button class="nav" data-view="settings">Settings</button>
+    <button class="item nav" data-view="queue">Queue <span id="count"></span></button>
+    <button class="item nav" data-view="settings">Settings</button>
   </main>
 
   <section id="queue" hidden>
-    <header><button class="back">‹ Back</button><button id="continue" hidden>Continue downloading</button></header>
+    <button class="item back">‹ Back</button>
+    <button class="item" id="continue" hidden>Continue downloading</button>
+    <hr>
     <ul id="items"></ul>
     <p id="empty" class="hint">The queue is empty.</p>
-    <p><button id="clear" hidden>Clear finished</button></p>
+    <button class="item" id="clear" hidden>Clear finished</button>
   </section>
 
   <section id="settings" hidden>
-    <header><button class="back">‹ Back</button></header>
-    <p>Download folder</p>
-    <p><code id="folder">…</code> <button id="choose">Choose…</button></p>
-    <p>
-      Video <select id="video"><option value="max">Max</option><option value="min">Min</option></select>
-      &nbsp; Audio <select id="audio"><option value="max">Max</option><option value="min">Min</option></select>
-    </p>
-    <p class="hint">Min video keeps the file small, for listening.</p>
-    <p>Shortcut: <b id="shortcut"></b> · <a href="#" id="shortcuts">Change</a></p>
-    <p id="error" class="error"></p>
+    <button class="item back">‹ Back</button>
+    <hr>
+    <form>
+      <p>Download folder: <span id="folder">…</span> <button type="button" id="choose">Choose…</button></p>
+      <p>
+        Video <select id="video"><option value="max">Max</option><option value="min">Min</option></select>
+        Audio <select id="audio"><option value="max">Max</option><option value="min">Min</option></select>
+      </p>
+      <p class="hint">Min video keeps the file small, for listening.</p>
+      <p>Shortcut: <span id="shortcut"></span> · <a href="#" id="shortcuts">Change</a></p>
+      <p id="error" class="hint"></p>
+    </form>
   </section>
 
   <script type="module" src="popup.js"></script>

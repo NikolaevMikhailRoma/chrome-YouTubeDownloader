@@ -8,7 +8,7 @@
 [![Release](https://img.shields.io/github/v/release/NikolaevMikhailRoma/chrome-YouTubeDownloader)](https://github.com/NikolaevMikhailRoma/chrome-YouTubeDownloader/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/NikolaevMikhailRoma/chrome-YouTubeDownloader/total)](https://github.com/NikolaevMikhailRoma/chrome-YouTubeDownloader/releases)
 
-Chrome extension that downloads YouTube videos, playlists and channels, one after another.
+Chrome extension that downloads YouTube videos, playlists and channels, up to three at a time.
 
 ## Install chrome extension
 
@@ -21,7 +21,7 @@ Then `chrome://extensions` → Developer mode → Load unpacked → `extension/`
 
 ## Use
 
-Click the icon: **Download** saves the video, the playlist or the channel's videos of the open page; a button is grey when the page has none. A playlist or a channel goes into its own subfolder, skipping videos that can't be downloaded and those already there. **Queue** shows the downloads, one at a time, with progress and speed; Cancel stops the running one. If Chrome closes during a download, the queue waits for Continue downloading. ⌘⇧D adds the video, or the playlist on a playlist page, without the menu.
+Click the icon: **Download video**, **Download playlist** or **Download channel** saves that from the open page; an item is grey when the page has none. A playlist or a channel becomes a group of its videos in the queue and goes into its own subfolder, skipping videos already there. **Queue** shows the downloads, up to three videos at a time, with progress and speed; a group unfolds into its videos. Cancel stops a video, Cancel all a whole group. If Chrome closes during a download, the queue waits for Continue downloading. ⌘⇧D adds the video, or the playlist on a playlist page, without the menu.
 
 ## Settings
 

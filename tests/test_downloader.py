@@ -99,25 +99,24 @@ def test_host_targets(tmp_path):
 
 
 def test_host_not_youtube_is_an_error_and_logged(tmp_path):
-    msg = {"cmd": "download", "url": "https://example.com/", "kind": "video", "folder": str(tmp_path)}
+    msg = {"cmd": "download", "url": "https://example.com/", "folder": str(tmp_path)}
     assert ask(tmp_path, msg) == [{"type": "error", "text": "Not a YouTube video, playlist or channel page"}]
     assert "example.com" in (tmp_path / "Library/Logs/YouTubeDownloader.log").read_text()
 
 
 def test_host_missing_folder(tmp_path):
     missing = tmp_path / "nope"
-    msg = {"cmd": "download", "url": "https://youtu.be/jNQXAC9IVRw", "kind": "video", "folder": str(missing)}
+    msg = {"cmd": "download", "url": "https://youtu.be/jNQXAC9IVRw", "folder": str(missing)}
     assert ask(tmp_path, msg) == [{"type": "error", "text": f"Folder not found: {missing}"}]
 
 
 def test_host_bad_quality(tmp_path):
-    msg = {"cmd": "download", "url": "https://youtu.be/jNQXAC9IVRw", "kind": "video", "folder": str(tmp_path),
-           "video": "best"}
+    msg = {"cmd": "download", "url": "https://youtu.be/jNQXAC9IVRw", "folder": str(tmp_path), "video": "best"}
     assert ask(tmp_path, msg) == [{"type": "error", "text": "video quality must be max or min, not 'best'"}]
 
 
 def test_host_kind_the_page_lacks(tmp_path):
-    msg = {"cmd": "download", "url": "https://youtu.be/jNQXAC9IVRw", "kind": "playlist", "folder": str(tmp_path)}
+    msg = {"cmd": "entries", "url": "https://youtu.be/jNQXAC9IVRw", "kind": "playlist"}
     assert ask(tmp_path, msg) == [{"type": "error", "text": "This page has no playlist to download"}]
 
 

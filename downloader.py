@@ -3,6 +3,7 @@
     download("https://youtu.be/jNQXAC9IVRw", "video", "~/Downloads", "max", "max", load_config(), print)
 """
 
+import fcntl
 import json
 import re
 import subprocess
@@ -15,6 +16,7 @@ REPO = Path(__file__).resolve().parent
 CONFIG = REPO / "config.json"
 APP_DIR = Path.home() / "Library/Application Support/YouTubeDownloader"
 UPDATE_STAMP = APP_DIR / "yt-dlp-updated"
+UPDATE_LOCK = APP_DIR / "yt-dlp-update.lock"
 QUALITIES = ("max", "min")
 KINDS = ("video", "playlist", "channel")
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}
@@ -69,29 +71,6 @@ def format_sort(video, audio):
     return ["lang"] + ["+res"] * (video == "min") + ["+abr"] * (audio == "min")
 
 
-class Log:
-    """yt-dlp logger: warnings and errors go to stderr as before, errors are also kept for the summary."""
-
-    def __init__(self):
-        self.errors = []
-
-    def debug(self, msg):
-        pass
-
-    def warning(self, msg):
-        print(f"WARNING: {msg}", file=sys.stderr)
-
-    def error(self, msg):
-        print(msg, file=sys.stderr)
-        self.errors.append(re.sub(r"^ERROR:\s*", "", msg))
-
-
-def saved(entry):
-    """True when the video's final file is on disk, downloaded now or before."""
-    return bool(entry) and any(Path(d["filepath"]).is_file()
-                               for d in entry.get("requested_downloads", []) if d.get("filepath"))
-
-
 def already_saved(path):
     """True when the folder holds this video under any number: 012_Title.mp4 for the path 007_Title.NA."""
     title = path.stem.split("_", 1)[1]
@@ -108,18 +87,51 @@ def update_ytdlp():
     code = subprocess.run(cmd).returncode
     if code != 0:
         raise RuntimeError(f"yt-dlp update failed, pip exit code {code}")
-    APP_DIR.mkdir(parents=True, exist_ok=True)
     UPDATE_STAMP.touch()
 
 
-def download(url, kind, folder, video, audio, config, on_event):
-    """Save the page's video, playlist or channel (kind) into `folder`; on_event gets stage and progress dicts."""
+def target(url, kind):
+    """The URL to save for kind, or ValueError: target("https://youtu.be/X", "video") == "https://www.youtube.com/watch?v=X"."""
     found = targets(url) if isinstance(url, str) else {}
     if not found:
         raise ValueError("Not a YouTube video, playlist or channel page")
     if kind not in found:
         raise ValueError(f"This page has no {kind} to download")
-    url = found[kind]
+    return found[kind]
+
+
+def ytdlp_options(config):
+    return {"js_runtimes": {"node": {"path": config["node"]}}, "cookiesfrombrowser": (config["cookies_from_browser"],),
+            "quiet": True, "noprogress": True}
+
+
+def entries(url, kind, config):
+    """A playlist's or a channel's videos in order, numbered for the file names.
+
+        entries(url, "playlist", load_config()) == {"title": "Знай", "videos": [{"url", "title", "number": "001"}, ...]}
+    """
+    if kind not in ("playlist", "channel"):
+        raise ValueError(f"Only a playlist or a channel has videos to list, not {kind!r}")
+    url = target(url, kind)
+    import yt_dlp
+
+    with yt_dlp.YoutubeDL({**ytdlp_options(config), "extract_flat": "in_playlist"}) as ydl:
+        if kind == "channel" and "video" in targets(url):
+            url = ydl.extract_info(url, download=False, process=False)["channel_url"] + "/videos"
+        info = ydl.extract_info(url, download=False)
+    videos = info.get("entries") or []
+    width = len(str(len(videos)))
+    return {"title": info["title"], "videos": [{"url": v["url"], "title": v.get("title") or v["id"],
+                                                "number": str(n).zfill(width)} for n, v in enumerate(videos, 1)]}
+
+
+def download(url, folder, video, audio, config, on_event, playlist):
+    """Save one video into `folder`; on_event gets stage and progress dicts. A playlist's video, with
+    playlist={"title", "number"}, goes into the playlist's subfolder, unless it is there under any number.
+
+        download("https://youtu.be/jNQXAC9IVRw", "~/Downloads", "max", "max", load_config(), print, None)
+    """
+    url = target(url, "video")
     folder = Path(folder).expanduser()
     if not folder.is_dir():
         raise ValueError(f"Folder not found: {folder}")
@@ -128,9 +140,13 @@ def download(url, kind, folder, video, audio, config, on_event):
         if not Path(config[tool]).is_file():
             raise ValueError(f"{tool} not found at {config[tool]}, see config.json")
 
-    if update_due(config["yt_dlp_update_every_hours"]):
-        on_event({"type": "stage", "name": "updating"})
-        update_ytdlp()
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    # downloads run in parallel: one updates yt-dlp, the others wait for it and find the update done
+    with open(UPDATE_LOCK, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if update_due(config["yt_dlp_update_every_hours"]):
+            on_event({"type": "stage", "name": "updating"})
+            update_ytdlp()
     import yt_dlp  # after the update, so a fresh version is loaded
 
     last = {"percent": None}
@@ -142,60 +158,38 @@ def download(url, kind, folder, video, audio, config, on_event):
             percent = int(d["downloaded_bytes"] * 100 / total)
             if percent != last["percent"]:
                 last["percent"] = percent
-                info = d["info_dict"]
-                event = {"type": "progress", "percent": percent, "speed": d.get("speed"),
-                         "title": info.get("playlist_title") or info.get("title")}
-                if kind != "video":
-                    event.update(item=info.get("playlist_autonumber"), items=info.get("n_entries"))
-                on_event(event)
+                on_event({"type": "progress", "percent": percent, "speed": d.get("speed"),
+                          "title": d["info_dict"].get("title")})
 
     def on_postprocess(d):
         if d["status"] == "started":
             on_event({"type": "stage", "name": "converting"})
 
     def skip_saved(info, *, incomplete):
-        # True marks a playlist's list entry, whose title may be YouTube's translation; later calls carry the real one
-        if incomplete is True or not already_saved(Path(ydl.prepare_filename(info))):
+        if not already_saved(Path(ydl.prepare_filename(info))):
             return None
         existing.append(info.get("title"))
         return "already in the folder"
 
-    template = "%(title)s.%(ext)s" if kind == "video" else "%(playlist_title)s/%(playlist_index)s_%(title)s.%(ext)s"
-    log = Log()
+    if playlist:
+        folder /= yt_dlp.utils.sanitize_filename(playlist["title"])  # cleaned as yt-dlp cleans file names
+        template = f"{playlist['number']}_%(title)s.%(ext)s"
+    else:
+        template = "%(title)s.%(ext)s"
     opts = {
+        **ytdlp_options(config),
         "format": FORMAT,
         "format_sort": sort,
         "merge_output_format": "mp4",
         "postprocessors": [{"key": "FFmpegVideoConvertor", "preferedformat": "mp4"}],
-        "outtmpl": str(folder / template),
-        "noplaylist": kind == "video",
+        # % in a folder name would start a template field
+        "outtmpl": str(folder).replace("%", "%%") + "/" + template,
+        "noplaylist": True,
         "ffmpeg_location": config["ffmpeg"],
-        "js_runtimes": {"node": {"path": config["node"]}},
-        "cookiesfrombrowser": (config["cookies_from_browser"],),
-        "quiet": True,
-        "noprogress": True,
-        "logger": log,
-        # a private or deleted video skips only itself, the summary counts it
-        "ignoreerrors": kind != "video",
-        "match_filter": None if kind == "video" else skip_saved,
+        "match_filter": skip_saved if playlist else None,
         "progress_hooks": [on_progress],
         "postprocessor_hooks": [on_postprocess],
     }
-    def nothing(what):
-        # with ignoreerrors yt-dlp returns None instead of raising, the reason is in the log
-        return RuntimeError(log.errors[-1] if log.errors else f"yt-dlp found no {what}")
-
     with yt_dlp.YoutubeDL(opts) as ydl:
-        if kind == "channel" and "video" in found:
-            page = ydl.extract_info(url, download=False, process=False)
-            if not page:
-                raise nothing("video for its channel")
-            url = page["channel_url"] + "/videos"
         info = ydl.extract_info(url, download=True)
-    if kind == "video":
-        return {"title": info.get("title"), "folder": str(folder)}
-    if info is None:
-        raise nothing(kind)
-    entries = info.get("entries") or []
-    return {"title": info.get("title"), "folder": str(folder), "saved": sum(map(saved, entries)) + len(existing),
-            "total": len(entries), "errors": log.errors}
+    return {"title": info.get("title"), "folder": str(folder), "existing": bool(existing)}

@@ -15,7 +15,7 @@ downloaded, is reported and the rest go on; the exit code is 1 if any failed.
 import argparse
 import sys
 
-from downloader import KINDS, QUALITIES, default_kind, download, load_config
+from downloader import KINDS, QUALITIES, default_kind, download, entries, load_config
 
 
 def show(event):
@@ -23,11 +23,17 @@ def show(event):
         text = f"{event['name']}…"
     else:
         text = f"{event['percent']}%"
-        if event.get("items"):
-            text = f"{event['item']}/{event['items']} · {text}"
         if event["speed"]:
             text += f" · {event['speed'] / 1e6:.1f} MB/s"
     print(f"\r  {text:<32}", end="", flush=True)
+
+
+def jobs(url, kind, config):
+    """(video URL, playlist or None) pairs to download for one page."""
+    if kind in ("playlist", "channel"):
+        listing = entries(url, kind, config)
+        return [(v["url"], {"title": listing["title"], "number": v["number"]}) for v in listing["videos"]]
+    return [(url, None)]
 
 
 def main():
@@ -52,16 +58,20 @@ def main():
     for i, url in enumerate(urls, 1):
         print(f"[{i}/{len(urls)}] {url}")
         try:
-            result = download(url, args.kind or default_kind(url), args.folder, args.video, args.audio, config, show)
-            print(f"\r  saved: {result['title']} -> {result['folder']}")
-            if "total" in result:
-                print(f"  {result['saved']} of {result['total']} videos on disk")
-                for error in result["errors"]:
-                    print(f"  failed: {error}")
-                failed += bool(result["errors"])
+            todo = jobs(url, args.kind or default_kind(url), config)
         except Exception as e:
             failed += 1
-            print(f"\r  failed: {e}")
+            print(f"  failed: {e}")
+            continue
+        for n, (video_url, playlist) in enumerate(todo, 1):
+            if playlist:
+                print(f"  {n}/{len(todo)} {video_url}")
+            try:
+                result = download(video_url, args.folder, args.video, args.audio, config, show, playlist)
+                print(f"\r  {'already there' if result['existing'] else 'saved'}: {result['title']} -> {result['folder']}")
+            except Exception as e:
+                failed += 1
+                print(f"\r  failed: {e}")
     sys.exit(1 if failed else 0)
 
 
